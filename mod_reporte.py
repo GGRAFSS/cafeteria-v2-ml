@@ -13,7 +13,7 @@ v3.3:
 Fase 3B:
 - 15 capítulos numerados con contenido real (sin esqueletos) + Resumen
   Ejecutivo como front matter sin numerar.
-- Captions automáticos: 8 figuras + 7 tablas clave en sus índices.
+- Captions automáticos: 9 figuras + 7 tablas clave en sus índices.
 
 Fase 5A (v5.0):
 - Reporte Didáctico: método ficha_didactica() + generar_reporte_didactico().
@@ -21,7 +21,7 @@ Fase 5A (v5.0):
   "¿qué técnicas NO se aplican aquí y por qué?".
 
 Fase 5B (v5.1):
-- Contenido real: las 15 fichas se generan con analizar_seccion_ia(
+- Contenido real: las 16 fichas se generan con analizar_seccion_ia(
   tipo="didactico") en paralelo y un respaldo curado por bloque.
 """
 import io
@@ -30,6 +30,7 @@ from datetime import datetime
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import seaborn as sns
 from fpdf import FPDF
 
 import data_manager as dm
@@ -724,6 +725,24 @@ def _construir_contexto(df: pd.DataFrame) -> dict:
                "Tiempo_Servicio_Min", "Consumo_Total_MXN"]].describe()
     outliers_summary, _ = su.detect_outliers_iqr(df)
 
+    # EDA del capítulo 4: distribución del consumo por tipo de cliente
+    fig_eda, ax_eda = plt.subplots(figsize=(8, 4.5))
+    try:
+        sns.histplot(
+            data=df, x="Consumo_Total_MXN", hue="Tipo_Cliente",
+            bins=20, multiple="stack", palette="viridis", ax=ax_eda,
+        )
+    except Exception:
+        # Respaldo sin seaborn si el hue no es posible (p. ej. todo NA)
+        ax_eda.hist(
+            pd.to_numeric(df["Consumo_Total_MXN"], errors="coerce").dropna(),
+            bins=20, color="#4C72B0", edgecolor="white",
+        )
+    ax_eda.set_title("Distribución del consumo por tipo de cliente")
+    ax_eda.set_xlabel("Consumo total (MXN)")
+    ax_eda.set_ylabel("Frecuencia")
+    ax_eda.grid(alpha=0.3)
+
     res_reg = ms.entrenar_regresion(df)
     mejores = {}
     for modelo in ["Regresión Logística", "KNN", "SVM", "Árbol de Decisión"]:
@@ -797,6 +816,7 @@ def _construir_contexto(df: pd.DataFrame) -> dict:
     )
 
     return {
+        "fig_eda": fig_eda,
         "df_limpio": df_limpio,
         "resumen_exec": resumen_exec,
         "desc": desc,
@@ -1331,6 +1351,7 @@ def generar_reporte_pdf(df: pd.DataFrame) -> tuple:
 
         # ---- FASE 1.5: figuras a PNG ----
         png = {
+            "eda": _fig_a_png(ctx["fig_eda"]),
             "reg": _fig_a_png(res_reg["fig"]) if not res_reg.get("error") else None,
             "cm": None, "roc": None,
             "km_codo": _fig_a_png(res_km["fig_codo"]) if not res_km.get("error") else None,
@@ -1491,9 +1512,11 @@ def _construir_contenido(pdf, ctx: dict, textos: dict, png: dict, df=None):
     """Dibuja los 15 capítulos numerados sobre `pdf` (Fase 3B).
 
     Los 7 capítulos que eran esqueletos en 3A (2, 3, 5, 6, 7, 11 y 13) ya
-    tienen contenido real, cada uno con su bloque de análisis IA. Las 8
+    tienen contenido real, cada uno con su bloque de análisis IA. Las 9
     figuras y las 7 tablas clave se registran con caption_figura() /
-    caption_tabla() para alimentar los índices de figuras y tablas.
+    caption_tabla() para alimentar los índices de figuras y tablas; el
+    diccionario de variables y la tabla de faltantes del capítulo 4 van sin
+    caption para no alterar la numeración de tablas del reporte.
     `df` solo se usa para `len(df)`.
     """
     res_reg = ctx["res_reg"]
@@ -1644,6 +1667,53 @@ def _construir_contenido(pdf, ctx: dict, textos: dict, png: dict, df=None):
         f"El dataset contiene {len(df)} registros con 9 variables "
         f"({len(ctx['df_limpio'])} tras limpieza básica), capturados en horario matutino."
     )
+    pdf.subtitulo("Diccionario de Variables")
+    pdf.parrafo(
+        "Antes de modelar conviene saber qué mide cada columna, de qué tipo es "
+        "y para qué se usó en este proyecto. La tabla siguiente describe las 9 "
+        "variables del dataset."
+    )
+    variables = [
+        ("ID_Cliente",
+         "Numérica discreta · No se usa (identificador) — clave única del registro."),
+        ("Hora_Llegada",
+         "Numérica continua (h) · Feature — hora de llegada (7:00–11:00)."),
+        ("Tiempo_Espera_Min",
+         "Numérica continua (min) · Feature — minutos de espera en fila."),
+        ("Tiempo_Servicio_Min",
+         "Numérica continua (min) · Feature — minutos de atención en mostrador."),
+        ("Tipo_Cliente",
+         "Categórica nominal (Estudiante / Profesor / Administrativo) · Feature "
+         "con encoding — segmento del cliente."),
+        ("Metodo_Pago",
+         "Categórica nominal (Efectivo / Tarjeta / App) · Feature con encoding "
+         "— forma de pago; el faltante se registra vacío."),
+        ("Consumo_Total_MXN",
+         "Numérica continua (MXN) · Target de regresión — monto consumido."),
+        ("Satisfaccion_1_al_5",
+         "Categórica ordinal (1–5) · Target de clasificación — se binariza en "
+         "Satisfaccion_Alta (≥ 4)."),
+        ("Es_Hora_Pico",
+         "Categórica binaria (Sí / No) · Feature — derivada de Hora_Llegada "
+         "(8:00–9:00)."),
+    ]
+    pdf.tabla_metrica(variables, ancho1=38, ancho2=142,
+                      encabezados=("Variable", "Tipo de dato · Rol en el proyecto"))
+
+    pdf.subtitulo("Análisis Exploratorio de Datos (EDA)")
+    if png.get("eda"):
+        pdf.agregar_figura(png["eda"])
+        pdf.caption_figura(
+            "Distribución del consumo total por tipo de cliente (EDA)"
+        )
+    pdf.parrafo(
+        "El histograma apilado del consumo por tipo de cliente es el primer "
+        "contacto con los datos: muestra si el gasto se concentra en pocos "
+        "rangos, si la distribución tiene cola hacia los tickets altos y qué "
+        "perfil domina cada tramo de consumo. Ese patrón es el que justifica "
+        "separar el análisis por segmento antes de ajustar los modelos."
+    )
+
     pdf.subtitulo("Estadísticas Básicas")
     filas = [
         (col, f"Media={float(desc.loc['mean', col]):.2f}, Std={float(desc.loc['std', col]):.2f}")
@@ -1651,6 +1721,35 @@ def _construir_contenido(pdf, ctx: dict, textos: dict, png: dict, df=None):
     ]
     pdf.caption_tabla("Estadísticas descriptivas de variables numéricas")
     pdf.tabla_metrica(filas)
+    pdf.subtitulo("Valores Faltantes (NaN)")
+    nulos = df.isna().sum()
+    total_celdas = max(len(df) * len(df.columns), 1)
+    faltantes = [
+        (col, f"{int(n)} ({int(n) / max(len(df), 1) * 100:.2f}% de las filas)")
+        for col, n in nulos.items() if int(n) > 0
+    ]
+    sin_faltantes = [col for col, n in nulos.items() if int(n) == 0]
+    if faltantes:
+        pdf.tabla_metrica(faltantes, ancho1=55, ancho2=125,
+                          encabezados=("Variable con faltantes", "Nulos (% de filas)"))
+        pdf.parrafo(
+            f"Se revisaron las 9 variables y {int(nulos.sum())} de "
+            f"{total_celdas} celdas están vacías. Las variables "
+            f"{', '.join(sin_faltantes)} no presentan faltantes. El pipeline no "
+            "elimina filas por un NaN: en las predictoras categóricas el hueco "
+            "se convierte en una categoría adicional al aplicar astype(str) "
+            "antes del LabelEncoder, y en los targets (Consumo_Total_MXN y "
+            "Satisfaccion_1_al_5) la fila se excluye con dropna(subset=...) "
+            "dentro de _preparar_features, para no entrenar con etiquetas "
+            "inventadas. Los promedios y porcentajes del reporte se calculan "
+            "con pandas, que ignora los NaN por omisión."
+        )
+    else:
+        pdf.parrafo(
+            f"Se revisaron las 9 variables ({total_celdas} celdas) y no se "
+            "detectaron valores faltantes en este conjunto de datos."
+        )
+
     pdf.subtitulo("Detección de Outliers (IQR)")
     if not outliers_summary.empty:
         filas_out = [
@@ -1880,6 +1979,12 @@ def _construir_contenido(pdf, ctx: dict, textos: dict, png: dict, df=None):
         pdf.subtitulo("Ficha Técnica")
         pdf.parrafo(
             "• Modelos: Regresión Lineal (mínimos cuadrados) y DecisionTreeRegressor(max_depth=5).\n"
+            "• Función de pérdida: MSE (error cuadrático medio) en ambos modelos; "
+            "el árbol la minimiza indirectamente como reducción de varianza "
+            "(criterion='squared_error').\n"
+            "• Optimización: Regresión Lineal resuelta por mínimos cuadrados vía "
+            "SVD (scipy.linalg.lstsq, sin descenso de gradiente); árbol por CART "
+            "con divisiones voraces que minimizan el MSE de cada nodo.\n"
             "• Variables predictoras: Hora_Llegada, Tiempo_Espera_Min, Tiempo_Servicio_Min, "
             "Tipo_Cliente (encoding), Metodo_Pago (encoding), Es_Hora_Pico (encoding).\n"
             "• Target: Consumo_Total_MXN.\n"
@@ -1925,6 +2030,14 @@ def _construir_contenido(pdf, ctx: dict, textos: dict, png: dict, df=None):
         }.get(mejor_nombre, "N/A")
         pdf.parrafo(
             f"• Algoritmo ganador: {mejor_nombre} → {hiperparams}.\n"
+            "• Función de pérdida: Logística → Log-loss (entropía cruzada) con "
+            "regularización L2; KNN → voto por mayoría (sin pérdida "
+            "diferenciable); SVM → Hinge loss con margen; Árbol → impureza de "
+            "Gini.\n"
+            "• Optimización: Logística → LBFGS (max_iter=1000); SVM → SMO de "
+            "libsvm con calibración sigmoide (cv=3); Árbol → CART voraz con "
+            "criterio Gini; KNN → búsqueda exhaustiva de vecinos (sin fase de "
+            "entrenamiento).\n"
             "• Variables predictoras: las mismas 7 del modelo de regresión.\n"
             "• Target: Satisfaccion_Alta = 1 si Satisfaccion_1_al_5 ≥ 4, si no 0.\n"
             "• División: 70% / 30% (random_state=42).\n"
@@ -1955,6 +2068,10 @@ def _construir_contenido(pdf, ctx: dict, textos: dict, png: dict, df=None):
         pdf.subtitulo("Ficha Técnica")
         pdf.parrafo(
             "• Algoritmo: KMeans(n_clusters=3, n_init=10, random_state=42).\n"
+            "• Función de pérdida: inercia (suma de distancias al cuadrado de cada "
+            "punto a su centroide, SSE).\n"
+            "• Optimización: algoritmo de Lloyd con 10 arranques k-means++ "
+            "(n_init=10); converge cuando los centroides dejan de moverse."
             "• Features estandarizadas: 7 variables (numéricas + categóricas con LabelEncoder).\n"
             "• Reducción para visualización: PCA a 2 componentes (solo para graficar).\n"
             "• Validación: silhouette_score sobre el espacio escalado completo."
@@ -1977,6 +2094,9 @@ def _construir_contenido(pdf, ctx: dict, textos: dict, png: dict, df=None):
         pdf.parrafo(
             "• Algoritmo: AgglomerativeClustering con linkage='ward'.\n"
             "• Distancia: euclidiana sobre features estandarizadas.\n"
+            "• Función de pérdida: varianza intra-clúster (criterio de Ward).\n"
+            "• Optimización: aglomeración voraz de pares; no usa descenso de "
+            "gradiente ni número de clústeres predefinido.\n"
             "• Visualización: dendrograma hasta hoja completa."
         )
         pdf.agregar_figura(png["jer"])
@@ -2417,7 +2537,7 @@ def _ficha_curada(titulo: str, referencia: str, datos: dict,
 
 
 def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
-    """Arma las 15 fichas (8 figuras + 7 tablas) con su payload y su respaldo.
+    """Arma las 16 fichas (9 figuras + 7 tablas) con su payload y su respaldo.
 
     Cada especificación trae: `titulo` y `referencia` (lo que dibuja el
     render), `datos` (métricas reales que recibe la IA), `fallback` (texto
@@ -2517,12 +2637,79 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
 
     fichas = []
 
-    # ---------- D1 · Figura 1: dispersión real vs predicho ----------
+    # ---------- D1 · Figura 1: histograma del consumo por tipo de cliente (EDA) ----------
     fichas.append(_ficha_curada(
-        "Figura 1. Dispersión real vs predicho del modelo lineal",
-        "Figura 1 del reporte completo · Unidad 1 (regresión lineal)",
+        "Figura 1. Distribución del consumo por tipo de cliente (EDA)",
+        "Figura 1 del reporte completo · Unidad 1 (análisis exploratorio de datos)",
         {
             "objeto": "Figura 1 del reporte completo",
+            "tipo_grafico": "histograma apilado del consumo por tipo de cliente",
+            "variable_analizada": "Consumo_Total_MXN",
+            "variable_de_agrupacion": "Tipo_Cliente",
+            "registros_totales": n_bd,
+            "registros_limpios": n_limpio,
+            "consumo_promedio_mxn": consumo_prom,
+        },
+        {
+            "que_se_ve": (
+                f"Un histograma de barras apiladas del consumo total para los "
+                f"{n_bd} registros del dataset. El eje horizontal es el consumo "
+                "en pesos y el vertical la frecuencia; cada color representa un "
+                "tipo de cliente (Estudiante, Profesor o Administrativo) y las "
+                "barras se apilan para mostrar qué perfil compone cada tramo de "
+                "consumo."
+            ),
+            "tecnica": (
+                f"El consumo promedio del periodo es {_d(consumo_prom)} MXN. La "
+                "forma del histograma indica si el gasto es simétrico o tiene "
+                "cola hacia los tickets altos, y en qué rango se concentra la "
+                "mayoría de los registros. Al separar por Tipo_Cliente se ve si "
+                "algún segmento explica la cola alta: si los profesores se "
+                "concentran a la derecha, conviene tratarlos como grupo aparte "
+                "antes de ajustar cualquier modelo."
+            ),
+            "simple": (
+                "Es como ordenar todos los tickets de la cafetería por monto: "
+                "cuánta gente gasta poco, cuánta gasta mucho y de qué tipo son "
+                "los que más gastan. Así se descubre, por ejemplo, que un grupo "
+                "pequeño de clientes puede explicar buena parte de la venta."
+            ),
+            "temario": (
+                "Unidad 1 — Fundamentos y análisis exploratorio: histograma y "
+                "distribuciones de frecuencia como primer paso del ciclo de vida "
+                "del aprendizaje automático, antes de entrenar modelos."
+            ),
+            "pedagogia": (
+                "Enseña a mirar la distribución completa antes de resumir con un "
+                "promedio y a segmentar para descubrir patrones que el agregado "
+                "oculta; es el hábito que evita conclusiones apresuradas."
+            ),
+            "errores": (
+                "• Leer el eje vertical como pesos cuando en realidad es "
+                "frecuencia. • Confundir barras apiladas con acumuladas. • "
+                "Graficar sin revisar los valores faltantes: los NA del target no "
+                "se dibujan y pueden hacer creer que hay menos registros. • "
+                "Elegir el segmento más frecuente como 'el cliente típico' sin "
+                "mirar la mezcla por tramo."
+            ),
+            "no_aplica": (
+                "• Correlación de Pearson: Tipo_Cliente es nominal y no admite "
+                "aritmética. • Series de tiempo o media móvil: no hay columna de "
+                "fecha. • Densidad KDE sobre categorías: una variable nominal no "
+                "tiene densidad. • Estandarización previa: describir no requiere "
+                "escalar los datos."
+            ),
+        },
+        "lectura de la forma de la distribución del consumo y de la mezcla de "
+        "perfiles por tipo de cliente como primer paso del EDA.",
+    ))
+
+    # ---------- D2 · Figura 2: dispersión real vs predicho ----------
+    fichas.append(_ficha_curada(
+        "Figura 2. Dispersión real vs predicho del modelo lineal",
+        "Figura 2 del reporte completo · Unidad 1 (regresión lineal)",
+        {
+            "objeto": "Figura 2 del reporte completo",
             "tipo_grafico": "dispersión real vs predicho con línea de predicción perfecta",
             "modelo": "Regresión Lineal (mínimos cuadrados)",
             "target": "Consumo_Total_MXN",
@@ -2601,12 +2788,12 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         except Exception:
             return None
 
-    # ---------- D2 · Figura 2: matriz de confusión ----------
+    # ---------- D3 · Figura 3: matriz de confusión ----------
     fichas.append(_ficha_curada(
-        f"Figura 2. Matriz de confusión del modelo {mejor}",
-        "Figura 2 del reporte completo · Unidad 2 (clasificación)",
+        f"Figura 3. Matriz de confusión del modelo {mejor}",
+        "Figura 3 del reporte completo · Unidad 2 (clasificación)",
         {
-            "objeto": "Figura 2 del reporte completo",
+            "objeto": "Figura 3 del reporte completo",
             "tipo_grafico": "mapa de calor 2x2 de la matriz de confusión",
             "modelo": mejor,
             "clases": "Baja (0) si satisfacción 1-3; Alta (1) si satisfacción 4-5",
@@ -2679,12 +2866,12 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "falsos positivos, falsos negativos y por qué F1 no es exactitud.",
     ))
 
-    # ---------- D3 · Figura 3: curva ROC ----------
+    # ---------- D4 · Figura 4: curva ROC ----------
     fichas.append(_ficha_curada(
-        f"Figura 3. Curva ROC del modelo {mejor}",
-        "Figura 3 del reporte completo · Unidad 2 (evaluación de clasificadores)",
+        f"Figura 4. Curva ROC del modelo {mejor}",
+        "Figura 4 del reporte completo · Unidad 2 (evaluación de clasificadores)",
         {
-            "objeto": "Figura 3 del reporte completo",
+            "objeto": "Figura 4 del reporte completo",
             "tipo_grafico": "curva ROC con diagonal del clasificador aleatorio",
             "modelo": mejor,
             "clase_positiva": "Satisfacción Alta (4-5)",
@@ -2746,12 +2933,12 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "incluyendo el efecto del umbral de decisión.",
     ))
 
-    # ---------- D4 · Figura 4: método del codo ----------
+    # ---------- D5 · Figura 5: método del codo ----------
     fichas.append(_ficha_curada(
-        "Figura 4. Selección de k mediante método del codo",
-        "Figura 4 del reporte completo · Unidad 3 (K-Means)",
+        "Figura 5. Selección de k mediante método del codo",
+        "Figura 5 del reporte completo · Unidad 3 (K-Means)",
         {
-            "objeto": "Figura 4 del reporte completo",
+            "objeto": "Figura 5 del reporte completo",
             "tipo_grafico": "línea de inercia contra número de clústeres k",
             "rango_k_evaluado": "1 a 10",
             "k_elegido": km.get("k", 3),
@@ -2810,12 +2997,12 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "validación con silhouette.",
     ))
 
-    # ---------- D5 · Figura 5: clústeres K-Means en PCA 2D ----------
+    # ---------- D6 · Figura 6: clústeres K-Means en PCA 2D ----------
     fichas.append(_ficha_curada(
-        "Figura 5. Visualización de clústeres K-Means en PCA 2D",
-        "Figura 5 del reporte completo · Unidad 3 (clustering y PCA)",
+        "Figura 6. Visualización de clústeres K-Means en PCA 2D",
+        "Figura 6 del reporte completo · Unidad 3 (clustering y PCA)",
         {
-            "objeto": "Figura 5 del reporte completo",
+            "objeto": "Figura 6 del reporte completo",
             "tipo_grafico": "dispersión de clústeres en dos componentes principales",
             "algoritmo": "K-Means",
             "k": km.get("k", 3),
@@ -2875,12 +3062,12 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "relación con el índice de silhouette.",
     ))
 
-    # ---------- D6 · Figura 6: dendrograma jerárquico ----------
+    # ---------- D7 · Figura 7: dendrograma jerárquico ----------
     fichas.append(_ficha_curada(
-        "Figura 6. Dendrograma del clustering jerárquico aglomerativo",
-        "Figura 6 del reporte completo · Unidad 3 (clustering jerárquico)",
+        "Figura 7. Dendrograma del clustering jerárquico aglomerativo",
+        "Figura 7 del reporte completo · Unidad 3 (clustering jerárquico)",
         {
-            "objeto": "Figura 6 del reporte completo",
+            "objeto": "Figura 7 del reporte completo",
             "tipo_grafico": "dendrograma con ordenamiento por distancia",
             "algoritmo": "AgglomerativeClustering",
             "linkage": "ward",
@@ -2939,12 +3126,12 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "obtener grupos.",
     ))
 
-    # ---------- D7 · Figura 7: curva de aprendizaje Q-Learning ----------
+    # ---------- D8 · Figura 8: curva de aprendizaje Q-Learning ----------
     fichas.append(_ficha_curada(
-        "Figura 7. Curva de aprendizaje del agente Q-Learning",
-        "Figura 7 del reporte completo · Unidad 4 (aprendizaje por refuerzo)",
+        "Figura 8. Curva de aprendizaje del agente Q-Learning",
+        "Figura 8 del reporte completo · Unidad 4 (aprendizaje por refuerzo)",
         {
-            "objeto": "Figura 7 del reporte completo",
+            "objeto": "Figura 8 del reporte completo",
             "tipo_grafico": "recompensa acumulada por episodio",
             "algoritmo": "Q-Learning tabular con política epsilon-greedy",
             "episodios": episodios,
@@ -3006,12 +3193,12 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "final, y significado de explorar frente a explotar.",
     ))
 
-    # ---------- D8 · Figura 8: matriz Q final ----------
+    # ---------- D9 · Figura 9: matriz Q final ----------
     fichas.append(_ficha_curada(
-        "Figura 8. Matriz Q final: valor por estado y acción",
-        "Figura 8 del reporte completo · Unidad 4 (Q-Learning)",
+        "Figura 9. Matriz Q final: valor por estado y acción",
+        "Figura 9 del reporte completo · Unidad 4 (Q-Learning)",
         {
-            "objeto": "Figura 8 del reporte completo",
+            "objeto": "Figura 9 del reporte completo",
             "tipo_grafico": "mapa de calor 3x3 de valores Q",
             "estados": ["Baja", "Media", "Alta"],
             "acciones": ["1 barista", "2 baristas", "3 baristas"],
@@ -3069,7 +3256,7 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "significado del valor Q.",
     ))
 
-    # ---------- D9 · Tabla 1: indicadores clave del proyecto ----------
+    # ---------- D10 · Tabla 1: indicadores clave del proyecto ----------
     fichas.append(_ficha_curada(
         "Tabla 1. Indicadores clave del proyecto",
         "Tabla 1 del reporte completo · Resumen ejecutivo",
@@ -3135,7 +3322,7 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "cómo se leen juntos.",
     ))
 
-    # ---------- D10 · Tabla 2: estadísticas descriptivas ----------
+    # ---------- D11 · Tabla 2: estadísticas descriptivas ----------
     fichas.append(_ficha_curada(
         "Tabla 2. Estadísticas descriptivas de variables numéricas",
         "Tabla 2 del reporte completo · Unidad 1 (estadística descriptiva)",
@@ -3198,7 +3385,7 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "sostienen y cuáles no con estos estadísticos.",
     ))
 
-    # ---------- D11 · Tabla 3: outliers por IQR ----------
+    # ---------- D12 · Tabla 3: outliers por IQR ----------
     fichas.append(_ficha_curada(
         "Tabla 3. Detección de outliers por método IQR",
         "Tabla 3 del reporte completo · Unidad 1 (limpieza de datos)",
@@ -3262,7 +3449,7 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "detectados por IQR.",
     ))
 
-    # ---------- D12 · Tabla 4: métricas de regresión ----------
+    # ---------- D13 · Tabla 4: métricas de regresión ----------
     fichas.append(_ficha_curada(
         "Tabla 4. Métricas de evaluación de modelos de regresión",
         "Tabla 4 del reporte completo · Unidad 1 (métricas de regresión)",
@@ -3325,7 +3512,7 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "comparar métricas de escalas distintas.",
     ))
 
-    # ---------- D13 · Tabla 5: comparación de clasificadores ----------
+    # ---------- D14 · Tabla 5: comparación de clasificadores ----------
     fichas.append(_ficha_curada(
         "Tabla 5. Comparación de clasificadores: F1 y Accuracy",
         "Tabla 5 del reporte completo · Unidad 2 (métricas de clasificación)",
@@ -3389,7 +3576,7 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "por F1 y no por exactitud.",
     ))
 
-    # ---------- D14 · Tabla 6: comparación train vs test ----------
+    # ---------- D15 · Tabla 6: comparación train vs test ----------
     deltas = []
     try:
         for nombre_m, k_test, k_train in (
@@ -3476,7 +3663,7 @@ def _especificaciones_didacticas(ctx: dict, df=None) -> list[dict]:
         "decisión de despliegue.",
     ))
 
-    # ---------- D15 · Tabla 7: cobertura de la rúbrica ----------
+    # ---------- D16 · Tabla 7: cobertura de la rúbrica ----------
     rubrica = [
         "1. Definición del problema", "2. Objetivos", "3. Marco conceptual",
         "4. Análisis de datos", "5. Preprocesamiento", "6. División de datos",
@@ -3572,7 +3759,7 @@ def _campos_de_ficha(spec: dict) -> tuple:
 
 
 def _fichas_didacticas(ctx: dict, df=None) -> list[dict]:
-    """Construye las 15 fichas del reporte didáctico con IA en paralelo.
+    """Construye las 16 fichas del reporte didáctico con IA en paralelo.
 
     Sustituye a `_fichas_didacticas_placeholder` de la Fase 5A: la estructura
     de cada ficha (`titulo`, `referencia`, `campos`) no cambia, solo el origen
@@ -3624,10 +3811,10 @@ def _cuerpo_didactico(pdf, fichas: list, df=None):
     pdf.set_text_color(0, 0, 0)
     pdf.multi_cell(0, 5, (
         "Este documento acompaña al reporte técnico y explica, una por una, "
-        "cada figura y cada tabla que aparecen en él. La idea es que cualquier "
-        "persona pueda reconocer el concepto de Aprendizaje Automático que hay "
-        "detrás de cada resultado, sin necesidad de dominar la notación "
-        "matemática de antemano."
+        "las 16 fichas que recorren sus 9 figuras y sus 7 tablas clave. La "
+        "idea es que cualquier persona pueda reconocer el concepto de "
+        "Aprendizaje Automático que hay detrás de cada resultado, sin "
+        "necesidad de dominar la notación matemática de antemano."
     ))
     pdf.ln(2)
     pdf.subtitulo("Cómo leer cada ficha")
@@ -3681,7 +3868,7 @@ def _render_didactico(fichas: list, df=None) -> tuple:
     Render #1 (borrador) dibuja portada + introducción + fichas y registra la
     página real de cada ficha en `indice_caps`.
     La medición dibuja portada + el índice de fichas en un PDF desechable para
-    saber cuántas páginas ocupa (no se asume un offset fijo: con 15 fichas el
+    saber cuántas páginas ocupa (no se asume un offset fijo: con 16 fichas el
     índice puede pasar de una página).
     Render #2 (final) antepone el índice con las páginas desplazadas por ese
     offset, de modo que la numeración coincide con el documento real.

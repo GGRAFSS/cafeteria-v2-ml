@@ -14,6 +14,8 @@ v3.2:
 """
 import streamlit as st
 import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
 import data_manager as dm
 import mod_u1_fundamentos as u1
 import mod_supervisado as ms
@@ -297,7 +299,7 @@ with st.sidebar:
         "📄 Reporte completo",
         type="primary",
         use_container_width=True,
-        help="11 capítulos, 8 figuras, glosario, análisis IA doble capa.",
+        help="15 capítulos, 9 figuras, glosario, análisis IA doble capa.",
     ):
         if df.empty:
             st.warning("Sin datos. Captura o carga registros primero.")
@@ -662,6 +664,35 @@ with tabs[1]:
         u1.mostrar_definicion_mitchell()
         st.divider()
         u1.mostrar_clasificacion_variables(df)
+        st.divider()
+
+        st.subheader("📊 Análisis Exploratorio de Datos (EDA)")
+        c_eda_fig, c_eda_nulos = st.columns([3, 2])
+        with c_eda_fig:
+            fig_eda, ax_eda = plt.subplots(figsize=(8, 4.5))
+            sns.histplot(
+                data=df, x="Consumo_Total_MXN", hue="Tipo_Cliente",
+                bins=20, multiple="stack", palette="viridis", ax=ax_eda,
+            )
+            ax_eda.set_title("Distribución del consumo por tipo de cliente")
+            ax_eda.set_xlabel("Consumo total (MXN)")
+            ax_eda.set_ylabel("Frecuencia")
+            ax_eda.grid(alpha=0.3)
+            st.pyplot(fig_eda)
+            plt.close(fig_eda)
+        with c_eda_nulos:
+            st.markdown("**Valores faltantes por variable**")
+            nulos_eda = df.isna().sum().reset_index()
+            nulos_eda.columns = ["Variable", "Nulos"]
+            nulos_eda["% del total"] = (
+                nulos_eda["Nulos"] / max(len(df), 1) * 100
+            ).round(2)
+            st.dataframe(nulos_eda, use_container_width=True, hide_index=True)
+            st.caption(
+                f"Total de celdas vacías: {int(df.isna().sum().sum())} de "
+                f"{len(df) * len(df.columns)}."
+            )
+
         st.divider()
         u1.mostrar_linea_tiempo()
 
