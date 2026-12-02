@@ -30,6 +30,7 @@
 - [Dataset](#-dataset)
 - [Modelos implementados](#-modelos-implementados)
 - [Reporte PDF tipo tesis](#-reporte-pdf-tipo-tesis)
+- [Presentación PowerPoint](#-presentación-powerpoint)
 - [Cobertura de la rúbrica](#-cobertura-de-la-rúbrica)
 - [Instalación y ejecución local](#-instalación-y-ejecución-local)
 - [Configuración de secrets](#-configuración-de-secrets)
@@ -59,6 +60,7 @@ El proyecto cubre las **4 unidades del temario** de la asignatura y genera un **
 | 🤖 **U4 — Refuerzo** | Q-Learning tabular con Ecuación de Bellman para optimizar asignación de baristas |
 | 📊 **KPIs en vivo** | Consumo promedio, satisfacción, % hora pico, outliers — directo en el sidebar |
 | 📄 **Reporte PDF** | 15 capítulos + portada institucional + índices automáticos + análisis IA doble capa (técnico + simple) + decisiones operativas |
+| 📊 **Presentación PPTX** | 12 diapositivas 16:9 con la paleta de cafetería (Espresso/Latte/Matcha/Cream) generadas con `python-pptx` desde el sidebar |
 | 🧪 **Datos sintéticos** | Generador con distribución realista para pruebas |
 | ☁️ **Cloud** | Desplegado en Streamlit Community Cloud + Supabase (PostgreSQL) |
 
@@ -104,6 +106,7 @@ cafeteria-ml/
 ├── mod_refuerzo.py # U4: Q-Learning
 ├── mod_ia_analista.py # Analista IA (Gemini + caché)
 ├── mod_reporte.py # Reporte PDF tipo tesis
+├── mod_presentacion.py # Presentación PPTX (12 diapositivas)
 ├── stats_utils.py # Estadísticas + outliers IQR
 ├── viz_utils.py # Gráficas del temario
 ├── PROYECTO_CONTEXTO.md # Contexto para Cline/IA
@@ -168,7 +171,7 @@ El botón **"📄 Reporte tesis"** del sidebar genera un documento profesional d
 **Front matter (sin numerar):**
 - Portada con logos institucionales
 - Índice de contenido (16 entradas)
-- Índice de figuras (8 entradas)
+- Índice de figuras (9 entradas)
 - Índice de tablas (7 entradas)
 - Resumen ejecutivo con KPIs
 
@@ -206,6 +209,40 @@ El botón **"📄 Reporte tesis"** del sidebar genera un documento profesional d
 
 ---
 
+## 📊 Presentación PowerPoint
+
+El botón **"📊 Generar Presentación PowerPoint"** del sidebar arma un `.pptx` 16:9 de **12 diapositivas** (~600 KB) con la misma identidad visual del reporte (Espresso `#3E2723`, Latte `#D4A373`, Matcha `#4CAF50`, Cream `#FDFBF7`).
+
+| # | Diapositiva | Contenido |
+|---|---|---|
+| 1 | Portada | Título, subtítulo, tres hitos y logos institucionales |
+| 2 | Agenda | Seis estaciones del recorrido (dataset y U1-U4) |
+| 3 | El problema | Cuatro tarjetas KPI + costo de la fila + respuesta del proyecto |
+| 4 | Dataset | Las 9 variables con tipo, rol y detalle |
+| 5 | EDA | Histograma de consumo por tipo de cliente + hallazgos |
+| 6 | U1 Fundamentos | Mitchell, pipeline de 6 etapas y semáforo de muestra |
+| 7 | U2 Regresión | Real vs. predicho + MSE/R² en train y test |
+| 8 | U2 Clasificación | Tabla comparativa de 4 modelos con Δ F1 |
+| 9 | U2 Validación | Matriz de confusión + curva ROC + brecha F1 |
+| 10 | U3 No supervisado | Codo de inercia, PCA y Silhouette |
+| 11 | U4 Refuerzo | Curva de aprendizaje, matriz Q y política óptima |
+| 12 | Cierre | Conclusiones por unidad y logro del proyecto |
+
+**Cómo se genera**
+
+1. Reutiliza `mod_reporte._construir_contexto(df)`: no reentrena nada dos veces y las figuras son **idénticas** a las del PDF.
+2. Guarda los bytes en `st.session_state["pptx_presentacion"]` y habilita el botón de descarga.
+3. "🔄 Recargar datos" descarta la presentación en caché.
+
+```python
+import mod_presentacion as mp
+datos = mp.generate_presentation(df)   # bytes listos para st.download_button
+```
+
+**Requisito:** `python-pptx>=1.0,<2.0` (ya incluido en `requirements.txt`). Si falta, la app muestra la instrucción de instalación en lugar de romperse.
+
+---
+
 ## 📋 Cobertura de la rúbrica
 
 | # | Punto de la rúbrica | Dónde se cubre |
@@ -214,9 +251,9 @@ El botón **"📄 Reporte tesis"** del sidebar genera un documento profesional d
 | 2 | Planteamiento de objetivos | Cap. 2 |
 | 3 | Marco conceptual | Cap. 3 |
 | 4 | Adquisición y análisis de datos | Cap. 4 + app |
-| 5 | Preprocesamiento de datos | Cap. 5 |
-| 6 | División de datos | Cap. 6 |
-| 7 | Selección del modelo | Cap. 7 |
+| 5 | Preprocesamiento de datos | Cap. 5 + app (⚙️ Pipeline de Preprocesamiento) |
+| 6 | División de datos | Cap. 6 + app (📊 70/30 con conteos reales) |
+| 7 | Selección del modelo | Cap. 7 + app (🎯 ¿Por qué estos modelos?) |
 | 8 | Entrenamiento del modelo | Cap. 8, 9, 10 |
 | 9 | Evaluación del modelo | Cap. 8, 9, 10 |
 | 10 | Validación y análisis | Cap. 11 |
@@ -256,6 +293,7 @@ cp .streamlit/secrets.toml.example .streamlit/secrets.toml
 
 # 5. Ejecutar
 streamlit run app.py
+```
 
 🛠️ Tecnologías utilizadas
 Categoría	Tecnología
@@ -264,6 +302,7 @@ Lenguaje	Python 3.12
 ML	scikit-learn 1.3, pandas 2.0, numpy 1.26, scipy 1.11
 Visualización	matplotlib 3.7, seaborn 0.13
 PDF	fpdf2 2.7+, DejaVu Sans (Unicode)
+Presentación	python-pptx 1.0 (PPTX 16:9)
 IA generativa	Google Gemini 2.5 Flash (google-genai)
 Base de datos	Supabase (PostgreSQL)
 Deploy	Streamlit Community Cloud

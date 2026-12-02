@@ -24,6 +24,20 @@ import mod_refuerzo as mr
 from datetime import datetime
 import os
 
+
+# ============================================================
+# HELPERS CACHEADOS
+# ============================================================
+@st.cache_data(show_spinner=False)
+def _nivel_muestra_cached(n_registros: int) -> tuple:
+    """Nivel del semáforo de muestra con la misma lógica que el reporte.
+
+    Import diferido + caché por N: ``mod_reporte`` es pesado (fpdf2,
+    google-genai) y aquí solo se necesita la etiqueta del Cap. 7.
+    """
+    from mod_reporte import _nivel_muestra
+    return _nivel_muestra(int(n_registros))
+
 # ============================================================
 # CONFIGURACIÓN DE PÁGINA
 # ============================================================
@@ -275,13 +289,14 @@ with st.sidebar:
             limpiar_cache_ia()
         except Exception:
             pass
+        st.session_state.pop("pptx_presentacion", None)
         st.rerun()
 
     # --------------------------------------------------------
     # REPORTES PDF
     # --------------------------------------------------------
     st.divider()
-    st.markdown("### 📄 Reportes PDF")
+    st.markdown("### 📄 Reportes y Presentación")
 
     # Estado del caché IA
     try:
@@ -374,6 +389,45 @@ with st.sidebar:
             data=st.session_state["pdf_didactico"],
             file_name=f"Reporte_Didactico_{datetime.now().strftime('%Y%m%d')}.pdf",
             mime="application/pdf",
+            use_container_width=True,
+        )
+
+    # --------------------------------------------------------
+    # PRESENTACIÓN POWERPOINT (12 diapositivas)
+    # --------------------------------------------------------
+    if st.button(
+        "📊 Generar Presentación PowerPoint",
+        type="primary",
+        use_container_width=True,
+        help="12 diapositivas con el diseño de cafetería (Espresso/Latte/"
+             "Matcha/Cream): portada, agenda, KPIs, dataset, EDA y las 4 unidades.",
+    ):
+        if df.empty:
+            st.warning("Sin datos. Captura o carga registros primero.")
+        else:
+            try:
+                with st.spinner("Componiendo las 12 diapositivas... (~20 s)"):
+                    import mod_presentacion as mp
+                    pptx_bytes = mp.generate_presentation(df)
+                st.session_state["pptx_presentacion"] = pptx_bytes
+                st.toast("📊 Presentación generada.", icon="✅")
+            except ModuleNotFoundError:
+                st.error(
+                    "Falta la dependencia `python-pptx`. Instálala con:\n\n"
+                    "`pip install python-pptx`"
+                )
+            except Exception as e:
+                st.error(f"Error al generar la presentación: {e}")
+
+    if "pptx_presentacion" in st.session_state:
+        st.download_button(
+            label="⬇️ Descargar presentación PPTX",
+            data=st.session_state["pptx_presentacion"],
+            file_name=f"Presentacion_Cafeteria_ML_{datetime.now().strftime('%Y%m%d')}.pptx",
+            mime=(
+                "application/vnd.openxmlformats-officedocument."
+                "presentationml.presentation"
+            ),
             use_container_width=True,
         )
 
@@ -666,6 +720,87 @@ with tabs[1]:
         u1.mostrar_clasificacion_variables(df)
         st.divider()
 
+        with st.expander("📋 Diccionario de Variables", expanded=False):
+            st.caption(
+                "Las 9 variables con su rol en el proyecto y el detalle de "
+                "unidades/rango. Complementa la tabla anterior: aquí el foco "
+                "es **para qué se usa** cada columna."
+            )
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        ("ID_Cliente", "Numérica discreta", "Identificador",
+                         "1 → N · no entra al modelo"),
+                        ("Hora_Llegada", "Numérica continua (h)", "Feature",
+                         "07:00 – 11:00 h"),
+                        ("Tiempo_Espera_Min", "Numérica continua (min)", "Feature",
+                         "0 – 30 min en fila"),
+                        ("Tiempo_Servicio_Min", "Numérica continua (min)", "Feature",
+                         "0.5 – 15 min en mostrador"),
+                        ("Tipo_Cliente", "Categórica nominal", "Feature (encoding)",
+                         "Estudiante / Profesor / Administrativo"),
+                        ("Metodo_Pago", "Categórica nominal", "Feature (encoding)",
+                         "Efectivo / Tarjeta / App · puede faltar"),
+                        ("Consumo_Total_MXN", "Numérica continua (MXN)",
+                         "Target de regresión", "Ticket por cliente"),
+                        ("Satisfaccion_1_al_5", "Categórica ordinal (1–5)",
+                         "Target de clasificación",
+                         "Se binariza en Satisfaccion_Alta (≥ 4)"),
+                        ("Es_Hora_Pico", "Categórica binaria", "Feature (derivada)",
+                         "Sí si 08:00 – 09:00 h"),
+                    ],
+                    columns=["Variable", "Tipo", "Rol", "Detalle"],
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+        with st.expander("⚙️ Pipeline de Preprocesamiento", expanded=False):
+            st.caption(
+                "Las 6 etapas que transforman el dato crudo en matrices de "
+                "entrenamiento (Cap. 5 del reporte)."
+            )
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        ("1 · Limpieza",
+                         "dropna en Consumo/Espera/Servicio; filtro Consumo ≤ 250"),
+                        ("2 · Normalización",
+                         "StandardScaler (media 0, std 1) ajustado sobre X_train"),
+                        ("3 · Codificación",
+                         "LabelEncoder en Tipo_Cliente, Metodo_Pago, Es_Hora_Pico"),
+                        ("4 · Manejo de nulos",
+                         "fillna(\"Nulo\") antes de LabelEncoder"),
+                        ("5 · Reducción dim.",
+                         "PCA(n_components=2) solo para visualización"),
+                        ("6 · Outliers",
+                         "Detección por IQR (1.5 × IQR)"),
+                    ],
+                    columns=["Etapa", "Qué se aplicó en el proyecto"],
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+            st.markdown("**Técnicas de preprocesamiento NO aplicadas**")
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        ("One-Hot Encoding",
+                         "Con 3 categorías por variable el LabelEncoder basta y "
+                         "evita aumentar dimensionalidad."),
+                        ("Imputación por media/mediana",
+                         "Solo se filtran filas con NA en el target; el NA "
+                         "categórico recibe la etiqueta \"Nulo\"."),
+                        ("t-SNE / UMAP",
+                         "Requieren muestras grandes para preservar estructura; "
+                         "con N pequeño no aportan sobre PCA."),
+                    ],
+                    columns=["Técnica", "Por qué no se aplicó"],
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+
         st.subheader("📊 Análisis Exploratorio de Datos (EDA)")
         c_eda_fig, c_eda_nulos = st.columns([3, 2])
         with c_eda_fig:
@@ -704,6 +839,18 @@ with tabs[2]:
         "tipo de cliente y hora de llegada."
     )
 
+    _n_train_reg = int(len(df) * 0.7)
+    _n_test_reg = len(df) - _n_train_reg
+    st.info(
+        f"División: 70% Train ({_n_train_reg} registros) / "
+        f"30% Test ({_n_test_reg} registros) · random_state=42",
+        icon="📊",
+    )
+    st.caption(
+        "ℹ️ El conteo usa el total del dataset; el split real excluye filas "
+        "con Consumo/Espera/Servicio vacíos (dropna)."
+    )
+
     if df.empty:
         st.info("Sin datos. Ve a la pestaña de Captura para generar datos.")
     else:
@@ -726,10 +873,18 @@ with tabs[2]:
                     st.markdown("**Regresión Lineal**")
                     st.metric("MSE (Error Cuadrático Medio)", f"{res_reg['metricas_lr']['MSE']:.2f}")
                     st.metric("R² (Coef. Determinación)", f"{res_reg['metricas_lr']['R2']:.4f}")
+                    st.caption(
+                        "🔻 **Pérdida:** MSE (mínimos cuadrados) · "
+                        "⚙️ **Optimizador:** SVD / `lstsq` (solución analítica)"
+                    )
                 with c2:
                     st.markdown("**Árbol de Regresión**")
                     st.metric("MSE", f"{res_reg['metricas_dt']['MSE']:.2f}")
                     st.metric("R²", f"{res_reg['metricas_dt']['R2']:.4f}")
+                    st.caption(
+                        "🔻 **Pérdida:** MSE (varianza de la hoja) · "
+                        "⚙️ **Optimizador:** CART (cortes binarios voraces, max_depth=5)"
+                    )
 
                 st.pyplot(res_reg["fig"])
         else:
@@ -740,6 +895,18 @@ with tabs[3]:
     st.subheader("🎯 Unidad 2: Clasificación — Predicción de Satisfacción")
     st.markdown("Predice si un cliente tendrá **Satisfacción Alta (4-5)** o **Baja (1-3)**.")
 
+    _n_train_clf = int(len(df) * 0.7)
+    _n_test_clf = len(df) - _n_train_clf
+    st.info(
+        f"División: 70% Train ({_n_train_clf} registros) / "
+        f"30% Test ({_n_test_clf} registros) · random_state=42",
+        icon="📊",
+    )
+    st.caption(
+        "ℹ️ El conteo usa el total del dataset; el split real excluye filas "
+        "con Satisfaccion_1_al_5 vacía (dropna)."
+    )
+
     if df.empty:
         st.info("Sin datos para analizar.")
     else:
@@ -747,6 +914,57 @@ with tabs[3]:
             "Selecciona el algoritmo de Clasificación:",
             ["Regresión Logística", "KNN", "SVM", "Árbol de Decisión"],
         )
+
+        with st.expander("🎯 ¿Por qué estos modelos?", expanded=False):
+            st.caption(
+                "Criterio de selección del Cap. 7: la complejidad del modelo "
+                "debe ser proporcional al tamaño y estructura del dataset."
+            )
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        ("Regresión polinómica",
+                         "No se justifica con 7 features y relaciones "
+                         "aproximadamente lineales: añade complejidad sin "
+                         "mejora medible."),
+                        ("Naive Bayes",
+                         "Asume independencia entre features, irreal en "
+                         "cafetería (espera y servicio están correlacionados)."),
+                        ("Random Forest / XGBoost",
+                         "Con N pequeño se favorecen modelos simples; los "
+                         "ensembles requieren más datos para evitar overfitting."),
+                        ("Gaussian Mixture Models (GMM)",
+                         "Asume distribuciones gaussianas que no se cumplen "
+                         "en datos mixtos (numéricos + categóricos)."),
+                        ("Spectral Clustering",
+                         "Requiere matrices de similitud grandes y es costoso "
+                         "computacionalmente para este N."),
+                        ("DQN, Policy Gradient, A2C",
+                         "El entorno de 3 estados × 3 acciones es demasiado "
+                         "simple: Q-Learning tabular es suficiente y más "
+                         "interpretable."),
+                        ("Transfer Learning y GANs",
+                         "No aplica: el proyecto no tiene datos no "
+                         "estructurados."),
+                    ],
+                    columns=["Modelo / técnica NO aplicada", "Justificación"],
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+            _nivel, _texto_nivel, _permite_ens, _permite_dl = (
+                _nivel_muestra_cached(len(df))
+            )
+            st.caption(
+                f"Con N = {len(df)} registros (nivel {_nivel}: "
+                f"{_texto_nivel.lower()}), el proyecto se limita a modelos "
+                "clásicos por interpretabilidad, menor riesgo de overfitting "
+                "y menor costo computacional."
+                + (" Con este N los ensembles y el Deep Learning no se "
+                   "justifican." if not _permite_ens else
+                   " Los ensembles serían viables, pero se prioriza la "
+                   "interpretabilidad.")
+            )
 
         if st.button(
             "🚀 Entrenar Clasificador",
@@ -769,6 +987,47 @@ with tabs[3]:
                 m4.metric("F1-Score", f"{res_clf['metricas']['F1']:.3f}")
                 if res_clf["metricas"]["AUC"]:
                     m5.metric("AUC-ROC", f"{res_clf['metricas']['AUC']:.3f}")
+
+                _perdida_opt = {
+                    "Regresión Logística": (
+                        "Log-loss (cross-entropy) con regularización L2",
+                        "LBFGS (cuasi-Newton con gradiente)",
+                    ),
+                    "KNN": (
+                        "No tiene pérdida: voto mayoritario de los 5 vecinos",
+                        "Búsqueda exhaustiva en el conjunto de entrenamiento",
+                    ),
+                    "SVM": (
+                        "Hinge (margen máximo) sobre el clasificador calibrado",
+                        "SMO (optimización secuencial mínima) + sigmoide",
+                    ),
+                    "Árbol de Decisión": (
+                        "Índice de Gini (impureza de las hojas)",
+                        "CART: cortes voraces con max_depth=5",
+                    ),
+                }[modelo_clf]
+                st.caption(
+                    f"🔻 **Pérdida:** {_perdida_opt[0]} · "
+                    f"⚙️ **Optimizador:** {_perdida_opt[1]}"
+                )
+
+                _f1_train = float(res_clf["metricas_train"]["F1"])
+                _f1_test = float(res_clf["metricas"]["F1"])
+                _brecha_f1 = _f1_train - _f1_test
+                _semaforo = (
+                    "✅" if abs(_brecha_f1) < 0.05
+                    else "⚠️" if abs(_brecha_f1) < 0.15
+                    else "❌"
+                )
+                st.metric(
+                    label=f"{_semaforo} Brecha F1 (Train − Test)",
+                    value=f"{_brecha_f1:+.3f}",
+                    delta=f"Train {_f1_train:.3f} · Test {_f1_test:.3f}",
+                    delta_color="off",
+                    help="✅ |Δ| < 0.05 → sin overfitting · "
+                         "⚠️ 0.05 ≤ |Δ| < 0.15 → vigilar · "
+                         "❌ |Δ| ≥ 0.15 → overfitting.",
+                )
 
                 st.divider()
                 c1, c2 = st.columns(2)
